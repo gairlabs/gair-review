@@ -5,5 +5,5 @@
   "description": "Tests for the gair-review skill. The skill itself has no dependencies.",
   "license": "MIT",
   "engines": { "node": ">=20" },
-  "scripts": { "test": "node --test \"test/*.test.js\"" }
+  "scripts": { "test": "node --test" }
 }
