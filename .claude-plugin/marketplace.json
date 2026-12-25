@@ -1,0 +1,12 @@
+{
+  "name": "gairlabs",
+  "description": "Skills by Gairlabs",
+  "owner": { "name": "Gairlabs" },
+  "plugins": [
+    {
+      "name": "gair-review",
+      "source": "./",
+      "description": "Review first, fix later: collect points, split the work, check every fix, report point by point."
+    }
+  ]
+}

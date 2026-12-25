@@ -1,0 +1,10 @@
+{
+  "name": "gair-review",
+  "version": "0.1.0",
+  "description": "Review first, fix later: collect the user's points without touching anything, then split the work, have every fix checked by someone else, and report point by point.",
+  "author": { "name": "Gairlabs" },
+  "homepage": "https://github.com/gairlabs/gair-review",
+  "repository": "https://github.com/gairlabs/gair-review",
+  "license": "MIT",
+  "keywords": ["review", "multi-session", "workflow", "skills"]
+}

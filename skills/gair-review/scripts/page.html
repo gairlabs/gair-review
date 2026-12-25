@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review room</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#15181c,#eceef0);--dim:light-dark(#5d656e,#9aa3ad);--line:light-dark(#dfe2e6,#2b3037);
+--say:light-dark(#15181c,#eceef0);--sayink:light-dark(#ffffff,#15181c);--act:light-dark(#c93a00,#ff8a5c);
+--r0:light-dark(#15181c,#eceef0);--r1:light-dark(#0a5fb4,#7cb8f5);--r2:light-dark(#a33b00,#f7a072);--r3:light-dark(#7a2fb0,#cf9bf2);--r4:light-dark(#a80f45,#f58cab);--r5:light-dark(#00696b,#5ccaca);--r6:light-dark(#6b5a00,#d9c24e);--r7:light-dark(#3d4ab8,#a3adf7)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;display:flex;flex-direction:column;overflow-wrap:anywhere}
+header{border-bottom:1px solid var(--line);padding:12px max(16px,calc(50vw - 380px)) 10px}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:20px;line-height:1.2;margin:0}
+#state{font-size:14px;font-weight:600;color:var(--dim)}#state.on{color:var(--act)}
+select,button,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}
+select{min-height:44px;padding:0 10px;margin-left:auto;max-width:60%}select[hidden]{display:none}
+button{min-height:44px;padding:0 16px;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+#who{display:flex;flex-wrap:wrap;gap:2px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:14px;color:var(--dim)}
+#who li{display:flex;align-items:center;gap:6px}#who li::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid var(--dim)}
+#who li.in{color:var(--ink)}#who li.in::before{background:var(--act);border-color:var(--act)}
+main{flex:1;overflow-y:auto;padding:16px max(16px,calc(50vw - 380px)) 24px}
+.day{display:flex;align-items:center;gap:12px;margin:20px 0;font-size:14px;color:var(--dim)}.day::before,.day::after{content:"";flex:1;border-top:1px solid var(--line)}
+.day:first-child{margin-top:0}
+.say{width:fit-content;max-width:88%;margin:26px 0 12px auto;background:var(--say);color:var(--sayink);border-radius:14px 14px 3px 14px;padding:10px 14px}
+.say:focus{outline-color:var(--act)}
+.say .no{font-weight:700;margin-right:8px;font-variant-numeric:tabular-nums}
+.txt{white-space:pre-wrap}
+.say img{display:block;max-width:100%;max-height:320px;border-radius:8px;margin-top:8px;background:#fff}
+.meta{font-size:13px;color:var(--dim)}.say .meta{color:inherit;opacity:.72;display:block;margin-top:4px}
+.rep{max-width:92%;margin:10px 0}
+.rep b{color:var(--c)}.rep .meta{margin-left:8px}
+.rep p{margin:1px 0 0;white-space:pre-wrap}
+#empty{color:var(--dim);text-align:center;margin:20vh 0 0}
+#more{position:fixed;left:50%;transform:translateX(-50%);bottom:110px;background:var(--act);color:var(--bg);border:0;font-weight:600}#more[hidden]{display:none}
+footer{border-top:1px solid var(--line);padding:10px max(16px,calc(50vw - 380px)) max(12px,env(safe-area-inset-bottom,0px))}
+form{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:end}form[hidden]{display:none}
+textarea{resize:none;padding:9px 12px;height:44px;max-height:180px;line-height:1.5}
+#send{background:var(--say);color:var(--sayink);border-color:var(--say);font-weight:600}
+#pics{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}#pics:empty{display:none}
+#pics button{padding:0;width:64px;height:64px;overflow:hidden;position:relative}#pics img{width:100%;height:100%;object-fit:cover;display:block}
+#pics span{position:absolute;inset:auto 0 0 0;background:#000a;color:#fff;font-size:13px}
+#msg{margin:0;font-size:14px;color:var(--dim)}#msg.bad{color:var(--act)}#msg:empty{display:none}
+form+#msg:not(:empty){margin-top:0}form:not([hidden])+#msg:not(:empty){margin-top:8px}
+</style>
+<!--TOKEN-->
+</head>
+<body>
+<header>
+  <div class="top"><h1 id="name">Review room</h1><span id="state" role="status"></span><select id="rooms" aria-label="Choose a room" hidden></select></div>
+  <ul id="who" aria-label="Roles"></ul>
+</header>
+<main id="log" aria-live="polite"><p id="empty">Loading…</p></main>
+<button id="more" type="button" hidden>New messages</button>
+<footer>
+  <form id="form" hidden>
+    <div id="pics"></div>
+    <button id="pick" type="button">Picture</button><input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+    <textarea id="text" rows="1" aria-label="Message" placeholder="Message"></textarea>
+    <button id="send">Send</button>
+  </form>
+  <p id="msg"></p>
+</footer>
+<script>
+{
+const $ = id => document.getElementById(id), TOKEN = window.ROOM_TOKEN;
+let room = null, posts = new Map(), who = [], shown = new Set(), files = [], sending = false;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const time = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const day = at => new Date(at).toLocaleString([], { month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const list = () => [...posts.values()].sort((a, b) => a.seq - b.seq);
+const wanted = () => decodeURIComponent(location.hash.slice(1));
+
+function isOpen() { const p = list().filter(x => x.kind === 'open' || x.kind === 'close').pop(); return !!p && p.kind === 'open'; }
+
+function node(p, latest) {
+  if (p.kind === 'open') return el('div', 'day', 'Opened ' + day(p.at));
+  if (p.kind === 'close') return el('div', 'day', 'Closed ' + time(p.at) + (p.by === 'auto' ? ' · no messages' : ''));
+  if (p.kind === 'say') {
+    const d = el('div', 'say'), t = el('div', 'txt'); t.append(el('span', 'no', p.n), p.text || ''); d.append(t);
+    for (const f of p.photos || []) {
+      const i = el('img'); i.src = '/photo/' + room.id + '/' + f; i.alt = 'Picture for message ' + p.n; i.onload = stick; d.append(i);
+    }
+    d.append(el('span', 'meta', p.by + ' · ' + time(p.at) + (p.via === 'relay' ? ' · copied by the lead' : '')));
+    return d;
+  }
+  const d = el('div', 'rep'), i = room.roles.indexOf(p.by);
+  d.style.setProperty('--c', 'var(--r' + (i < 0 ? 0 : i % 8) + ')');
+  d.append(el('b', '', p.by), el('span', 'meta', (p.to !== latest ? 'on ' + p.to + ' · ' : '') + time(p.at) + (p.fix ? ' · correction' : '')), el('p', '', p.text));
+  return d;
+}
+let bottom = true;
+const log = $('log');
+log.addEventListener('scroll', () => { bottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80; if (bottom) $('more').hidden = true; });
+function stick() { if (bottom) log.scrollTop = log.scrollHeight; }
+const fit = new ResizeObserver(stick); fit.observe(log);
+$('more').onclick = () => { bottom = true; stick(); $('more').hidden = true; };
+
+function draw(all) {
+  if (!room) return;
+  const L = list();
+  if (all) { log.replaceChildren(); shown.clear(); bottom = true; }
+  let latest = 0, added = 0;
+  for (const p of L) {
+    if (p.kind === 'open') latest = 0;
+    if (p.kind === 'say') latest = p.n;
+    if (shown.has(p.seq)) continue;
+    log.append(node(p, latest)); shown.add(p.seq); added++;
+  }
+  if (!L.length) log.replaceChildren(el('p', '', '')), log.firstChild.id = 'empty', log.firstChild.textContent = 'No messages yet.';
+  const on = isOpen();
+  $('name').textContent = room.name; document.title = room.name;
+  $('state').textContent = L.length ? (on ? 'Open' : 'Closed') : ''; $('state').className = on ? 'on' : '';
+  $('who').replaceChildren(...room.roles.map(n => el('li', on && who.includes(n) ? 'in' : '', n)));
+  $('form').hidden = !on;
+  if (!sending && !$('msg').classList.contains('bad')) say(on ? '' : 'Say "' + room.open + '" in the lead conversation to open the room.');
+  if (added) { if (bottom) stick(); else $('more').hidden = false; }
+}
+function say(t, bad) { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; }
+function chooser(rooms) {
+  const s = $('rooms'); s.hidden = rooms.length < 2;
+  s.replaceChildren(...rooms.map(r => { const o = el('option', '', r.name); o.value = r.id; return o; }));
+  if (room) s.value = room.id;
+}
+$('rooms').onchange = e => { location.hash = e.target.value; };
+
+// ---- Connection ----
+{
+  let es, rooms = [];
+  const go = async () => {
+    rooms = await fetch('/rooms').then(r => r.json()).catch(() => []);
+    const r = rooms.find(x => x.id === wanted()) || rooms[0];
+    if (!r) { $('empty').textContent = 'There are no rooms yet.'; return; }
+    if (es) es.close();
+    room = r; chooser(rooms); es = new EventSource('/events/' + r.id);
+    es.onmessage = e => {
+      const v = JSON.parse(e.data);
+      if (v.all) { room = v.room; posts = new Map(v.all.map(p => [p.seq, p])); who = v.who; if ($('msg').classList.contains('bad')) say(''); draw(true); return; }
+      if (v.who) who = v.who;
+      for (const p of v.posts || []) posts.set(p.seq, p);
+      draw();
+    };
+    es.onerror = () => { say('Disconnected. It reconnects when a room opens again.', true); $('form').hidden = true; };
+  };
+  addEventListener('hashchange', go); go();
+
+  const grow = () => { const t = $('text'); t.style.height = '44px'; t.style.height = Math.min(t.scrollHeight + 2, 180) + 'px'; };
+  const add = fs => { for (const f of fs) if (/^image\/(png|jpeg|webp|gif)$/.test(f.type)) files.push(f); else say('Only PNG, JPG, WEBP and GIF pictures.', true); show(); };
+  const show = () => $('pics').replaceChildren(...files.map((f, i) => { const b = el('button'), im = el('img'); b.type = 'button'; b.setAttribute('aria-label', 'Remove picture'); im.src = URL.createObjectURL(f); im.alt = ''; b.append(im, el('span', '', 'Remove')); b.onclick = () => { files.splice(i, 1); show(); }; return b; }));
+  const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok({ type: f.type, data: r.result.split(',')[1] }); r.onerror = no; r.readAsDataURL(f); });
+  $('pick').onclick = () => $('file').click();
+  $('file').onchange = e => { add(e.target.files); e.target.value = ''; };
+  $('text').oninput = grow;
+  $('text').addEventListener('paste', e => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); add(fs); } });
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', e => { e.preventDefault(); if (!$('form').hidden) add(e.dataTransfer.files); });
+  $('text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); } });
+  $('form').onsubmit = async e => {
+    e.preventDefault();
+    const text = $('text').value; if (sending || (!text.trim() && !files.length)) return;
+    sending = true; $('send').disabled = true;
+    try {
+      const r = await fetch('/say/' + room.id, { method: 'POST', headers: { 'x-room-token': TOKEN }, body: JSON.stringify({ text, photos: await Promise.all(files.map(b64)) }) });
+      const v = await r.json(); if (!r.ok) throw new Error(v.error);
+      $('text').value = ''; files = []; show(); grow(); say(''); bottom = true; stick();
+    } catch (err) { say(err.message === 'Failed to fetch' ? 'Not sent. Try again in a moment.' : err.message, true); }
+    sending = false; $('send').disabled = false; $('text').focus();
+  };
+}
+}
+</script>
+</body>
+</html>
