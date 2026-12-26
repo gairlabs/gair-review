@@ -1,10 +1,10 @@
 // The room's page, and the listener that copies the user's words into the room.
-// - Binds to 127.0.0.1 only and rejects any other Host or Origin.
+// - Binds to 127.0.0.1 only, rejects any other Host or Origin, and answers only requests that carry the key.
 // - Copies the user's own messages and pictures from the lead's transcript, without going through a model.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const L = require('./lib.js');
 
-const token = crypto.randomBytes(18).toString('hex'), started = Date.now(), base = L.settings().port;
+const key = L.key(), home = crypto.createHash('sha1').update(L.HOME).digest('hex'), started = Date.now(), base = L.settings().port;
 const serverFile = path.join(L.HOME, 'server.json');
 const live = new Map(); // room id -> { reader, clients, tail, who }
 let port = 0, lastOpen = Date.now();
@@ -60,7 +60,7 @@ function tick() {
         lastOpen = Date.now();
         listen(r, s, cur);
         const last = s.reader.posts[s.reader.posts.length - 1];
-        if (Date.now() - Date.parse(last.at) > r.idleCloseHours * 3600e3) L.closeRoom(r, L.AUTO, `Closed after ${r.idleCloseHours} hours without messages.`);
+        if (Date.now() - Math.max(Date.parse(last.at), started) > r.idleCloseHours * 3600e3) L.closeRoom(r, L.AUTO, `Closed after ${r.idleCloseHours} hours without messages.`);
         fresh = fresh.concat(s.reader.read());
       }
       if (fresh.length) for (const c of s.clients) send(c, { posts: fresh });
@@ -68,7 +68,7 @@ function tick() {
       if (who !== s.who) { s.who = who; for (const c of s.clients) send(c, { who: JSON.parse(who) }); }
     } catch (e) { note(r.id + ': ' + e.message); }
   }
-  if (Date.now() - lastOpen > 30 * 60e3 && Date.now() - started > 60e3) process.exit(0); // nobody needs it
+  if (Date.now() - lastOpen > 30 * 60e3 && Date.now() - started > 60e3) { try { fs.rmSync(path.join(L.HOME, 'key')); } catch {} process.exit(0); } // nobody needs it. A page left open must not hand its key to whatever takes this port next
 }
 
 // ---- Page --------------------------------------------------------------------
@@ -94,12 +94,12 @@ const server = http.createServer(async (req, res) => {
   };
   try {
     if (!allowed(req)) return reply(403, { error: 'Not allowed.' });
-    const seg = new URL(req.url, 'http://' + req.headers.host).pathname.split('/').filter(Boolean);
+    const url = new URL(req.url, 'http://' + req.headers.host), seg = url.pathname.split('/').filter(Boolean);
     if (req.method === 'GET' && !seg.length) {
-      const html = fs.readFileSync(path.join(__dirname, 'page.html'), 'utf8').replace('<!--TOKEN-->', `<script>window.ROOM_TOKEN=${JSON.stringify(token)}</script>`);
-      return reply(200, html, 'text/html; charset=utf-8', { 'Content-Security-Policy': CSP });
+      return reply(200, fs.readFileSync(path.join(__dirname, 'page.html')), 'text/html; charset=utf-8', { 'Content-Security-Policy': CSP });
     }
-    if (req.method === 'GET' && seg[0] === 'ping') return reply(200, { app: L.APP, home: L.HOME, code: L.CODE, pid: process.pid });
+    if (req.method === 'GET' && seg[0] === 'ping') return reply(200, { app: L.APP, home, code: L.CODE });
+    if ((req.headers['x-room-key'] || url.searchParams.get('k')) !== key) return reply(403, { error: 'Open the address that Claude gave you. It contains the key to this page.' });
     if (req.method === 'GET' && seg[0] === 'rooms') return reply(200, L.listRooms().map(view));
     if (req.method === 'GET' && seg[0] === 'photo' && seg.length === 3) {
       const r = L.room(seg[1]), m = /^\d+-\d+-\d+\.(png|jpg|webp|gif)$/.exec(seg[2]), f = m && path.join(r.photos, seg[2]);
@@ -114,7 +114,6 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'POST' && seg[0] === 'say' && seg.length === 2) {
-      if (req.headers['x-room-token'] !== token) return reply(403, { error: 'Reload the page.' });
       const r = L.room(seg[1]), v = JSON.parse((await body(req, 45e6)).toString('utf8'));
       const photos = (v.photos || []).map(p => ({ type: p.type, data: Buffer.from(p.data, 'base64') }));
       const text = String(v.text || '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
@@ -124,7 +123,7 @@ const server = http.createServer(async (req, res) => {
     reply(404, { error: 'Not found.' });
   } catch (e) {
     if (!res.headersSent) reply(e instanceof L.Refused ? 409 : 500, { error: e instanceof L.Refused ? e.message : 'Something went wrong. See server.log.' });
-    if (!(e instanceof L.Refused)) note(req.url + ' ' + e.message);
+    if (!(e instanceof L.Refused)) note(req.url.split('?')[0] + ' ' + e.message);
   }
 });
 
@@ -142,7 +141,7 @@ process.on('uncaughtException', e => note('error: ' + (e.stack || e)));
   for (port = base; port < base + 10; port++) {
     if (await new Promise(d => { server.once('error', () => d(false)); server.listen(port, '127.0.0.1', () => d(true)); })) break;
     const other = await ping(port);
-    if (other && other.app === L.APP && other.home === L.HOME && other.code === L.CODE) process.exit(0); // already running
+    if (other && other.app === L.APP && other.home === home && other.code === L.CODE) process.exit(0); // already running
   }
   if (!server.listening) { note(`No free port between ${base} and ${base + 9}.`); process.exit(1); }
   beat(); setInterval(beat, 3000); setInterval(tick, 200); tick();

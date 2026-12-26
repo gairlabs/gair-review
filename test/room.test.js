@@ -9,7 +9,7 @@ const start = (who, a) => spawn(process.execPath, [CLI, ...a], { cwd: HOME, env:
 const run = (who, a, input) => new Promise(d => { const c = start(who, a); let out = ''; c.stdout.on('data', x => out += x); c.stderr.on('data', x => out += x); c.on('close', code => d({ ok: code === 0, out })); c.stdin.end(input || ''); });
 const good = async p => { const r = await p; assert.ok(r.ok, r.out); return r.out; }, bad = async (p, re) => { const r = await p; assert.ok(!r.ok, r.out); assert.match(r.out, re); };
 const say = (who, n, text = 'ok', ...x) => run(who, ['say', 'aa', '--to', String(n), ...x, '--stdin'], text);
-function watcher(who, room) { const c = start(who, ['watch', room]), w = { out: '', ended: false }; c.stdout.on('data', d => w.out += d); c.on('close', () => w.ended = true); kids.push(c); return w; }
+function watcher(who, room, ...x) { const c = start(who, ['watch', room, ...x]), w = { out: '', ended: false }; c.stdout.on('data', d => w.out += d); c.on('close', () => w.ended = true); kids.push(c); return w; }
 const tr = path.join(HOME, 'talk.jsonl'), human = (content, x = {}) => fs.appendFileSync(tr, JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { content }, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), ...x }) + '\n');
 const posts = id => L.readAll(L.room(id)), texts = id => L.meeting(posts(id)).posts.filter(p => p.kind === 'say').map(p => p.text);
 const server = () => L.readJson(path.join(HOME, 'server.json'), {});
@@ -26,27 +26,34 @@ test('roles', async () => {
 });
 test('the room', async t => {
   human('said earlier'); human('Review mode'); human('typed before it opened'); human('is review mode on yet?');
-  const o = await good(run('h', ['open', 'aa', '--transcript', tr])); assert.ok(o.includes(`http://localhost:${PORT}/#aa`) && o.includes('Design (shape), Calc, Check (finds mistakes)') && o.includes('Includes 2 message(s)'), o);
+  const o = await good(run('h', ['open', 'aa', '--transcript', tr])); assert.ok(o.includes(`http://127.0.0.1:${PORT}/#aa`) && o.includes('- Design: shape') && !o.includes('join message') && o.includes('Includes 2 message(s)'), o);
   await until(() => texts('aa').length === 2, 'messages from before'); assert.deepStrictEqual(texts('aa'), ['typed before it opened', 'is review mode on yet?']);
   await bad(run('h', ['role', 'aa', '--role', 'Calc=z']), /open/);
+  await bad(run('a', ['ask', 'aa', '1', 'Check']), /Only Lead/); await bad(run('h', ['ask', 'aa', '9', 'Check']), /No message number 9/); await bad(run('h', ['ask', 'aa', '1', 'Nobody']), /No role called nobody/); await bad(run('h', ['ask', 'aa']), /which role/);
+  const away = await good(run('h', ['ask', 'aa', '1', 'check'])); assert.match(away, /Not listening yet: Check\. Send this message, unchanged, to c\.[\s\S]*watch aa/);
   const W = [watcher('h', 'aa'), ...['a', 'b', 'c'].map(x => watcher(x, 'aa'))]; await until(() => L.present(L.room('aa')).length === 4, 'all listening');
+  await until(() => W[3].out.includes('typed before it opened'), 'a question waits for the role'); const calm = async (w, x) => { await wait(700); assert.ok(!w.out.includes(x), w.out); };
   const words = 'First "quoted" $money `tick` it\'s\nsecond line', PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), crypto.randomBytes(180000)]);
-  await t.test('hears exactly what the user typed', async () => {
-    human(words); await until(() => W.slice(1).every(w => w.out.includes('Message 3')), 'message 3');
-    assert.deepStrictEqual(texts('aa').slice(2), [words]); assert.ok(!W[0].out.includes('Message 3'), 'the lead is not woken by its own user');
+  await t.test('only the role that is called wakes up, and gets the exact words', async () => {
+    human(words); await until(() => texts('aa').length === 3, 'message 3'); assert.deepStrictEqual(texts('aa').slice(2), [words]);
+    await calm(W[1], 'Message'); assert.match(await good(run('h', ['ask', 'aa', '3', 'Design'])), /^Design got message 3\.\s*$/);
+    assert.ok(W[1].out.includes('Message 3') && W[1].out.includes(words) && W[1].out.includes('1. typed before it opened'), W[1].out);
+    await good(run('h', ['ask', 'aa', '3', 'Design'])); await wait(500); assert.strictEqual(W[1].out.split('Message 3').length, 2, 'not twice'); for (const w of [W[0], W[2], W[3]]) await calm(w, 'Message 3');
   });
   await t.test('one role answers', async () => {
-    const r = await Promise.all(['a', 'b', 'c'].map(x => say(x, 3))); assert.strictEqual(r.filter(x => x.ok).length, 1);
-    const first = 'abc'[r.findIndex(x => x.ok)], other = first === 'a' ? 'b' : 'a';
-    await bad(say(other, 3), /already answered message 3/); await good(say(other, 3, 'wrong value', '--fix')); await good(say('h', 3)); await good(say(first, 3)); await bad(say(first, 3), /No more answers/);
-    await bad(say(first, 3, 'x'.repeat(401)), /401 characters/);
+    const r = await Promise.all(['a', 'b'].map(x => say(x, 2))); assert.strictEqual(r.filter(x => x.ok).length, 1); await bad(say('a', 1), /Message 1 is with Check/);
+    await good(say('a', 3)); await until(() => /Answers[\s\S]*Message 3, Design/.test(W[0].out), 'the lead hears the answer'); await calm(W[2], 'Message 3');
+    await bad(say('b', 3), /already answered message 3/); await good(say('b', 3, 'wrong value', '--fix')); await good(say('h', 3)); await good(say('a', 3)); await bad(say('a', 3), /No more answers/);
+    await bad(say('a', 3, 'x'.repeat(401)), /401 characters/);
   });
   await t.test('pictures and queued messages arrive, other text does not', async () => {
     human([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') } }, { type: 'text', text: '<system-reminder>\nx\n</system-reminder>' }, { type: 'text', text: 'see picture' }]);
     fs.appendFileSync(tr, JSON.stringify({ type: 'attachment', uuid: 'q', timestamp: new Date().toISOString(), attachment: { type: 'queued_command', prompt: 'Calc, is the design heavy?', source_uuid: 'q1', origin: { kind: 'human' } } }) + '\n');
     human('from another session', { origin: { kind: 'peer' } }); human('Everyone, one worry each');
     await until(() => texts('aa').length === 6, 'six messages'); assert.deepStrictEqual(texts('aa').slice(3), ['see picture', 'Calc, is the design heavy?', 'Everyone, one worry each']);
-    assert.ok(fs.readFileSync(path.join(HOME, 'rooms/aa/photos/1-4-1.png')).equals(PNG)); await until(() => W[1].out.includes('1-4-1.png'), 'picture path');
+    assert.ok(fs.readFileSync(path.join(HOME, 'rooms/aa/photos/1-4-1.png')).equals(PNG)); await good(run('h', ['ask', 'aa', '4', 'Design'])); await until(() => W[1].out.includes('1-4-1.png'), 'picture path');
+    await until(() => W[2].out.includes('Calc, is the design heavy?'), 'a named role wakes by itself'); await calm(W[3], 'Message 6'); assert.ok(!W[3].out.includes('Message 5'));
+    await good(run('h', ['ask', 'aa', '6', 'all'])); await until(() => W.slice(1).every(w => w.out.includes('Message 6')), 'everyone');
   });
   await t.test('addressed roles may answer, others may not', async () => {
     await good(say('c', 5)); await good(say('b', 5)); await bad(say('a', 5), /already answered/); for (const x of ['a', 'b', 'c']) await good(say(x, 6));
@@ -57,11 +64,13 @@ test('the room', async t => {
   });
   await t.test('the page is only for this computer', async () => {
     const req = (m, p, h = {}, b) => new Promise((d, no) => { const q = http.request({ host: '127.0.0.1', port: PORT, method: m, path: p, headers: { host: `localhost:${PORT}`, ...h } }, r => { let s = ''; r.on('data', x => s += x).on('end', () => d({ code: r.statusCode, s })); }); q.on('error', no); q.end(b); });
-    const token = /ROOM_TOKEN="(\w+)"/.exec((await req('GET', '/')).s)[1], J = JSON.stringify({ text: 'from the page' });
-    assert.strictEqual((await req('POST', '/say/aa', { 'x-room-token': token }, J)).code, 200); await until(() => W[0].out.includes('from the page'), 'the lead hears the page');
-    for (const [h, m = 'POST'] of [[{}], [{ 'x-room-token': token, origin: 'http://evil.test' }], [{ 'x-room-token': token, host: 'evil.test' }], [{ host: 'evil.test' }, 'GET'], [{ 'sec-fetch-site': 'cross-site' }, 'GET']]) assert.strictEqual((await req(m, m === 'GET' ? '/rooms' : '/say/aa', h, m === 'GET' ? undefined : J)).code, 403);
-    assert.strictEqual((await req('GET', '/photo/aa/..%2f..%2froom.json')).code, 404); assert.strictEqual((await req('GET', '/', { 'sec-fetch-site': 'cross-site' })).code, 200);
-    const big = await req('POST', '/say/aa', { 'x-room-token': token }, Buffer.alloc(46e6, 97)); assert.strictEqual(big.code, 409); assert.match(big.s, /too large/);
+    const k = L.key(), key = { 'x-room-key': k }, page = await req('GET', '/'); assert.ok(page.code === 200 && k.length === 24 && !page.s.includes(k)); assert.ok((await good(run('h', ['open', 'aa', '--transcript', tr]))).includes('/#aa.' + k));
+    for (const p of ['/rooms', '/events/aa', '/photo/aa/1-4-1.png']) { assert.strictEqual((await req('GET', p)).code, 403, p); assert.strictEqual((await req('GET', p + '?k=wrong')).code, 403, p); } assert.strictEqual((await req('GET', '/photo/aa/1-4-1.png?k=' + k)).code, 200);
+    const J = JSON.stringify({ text: 'from the page' });
+    assert.strictEqual((await req('POST', '/say/aa', key, J)).code, 200); await until(() => W[0].out.includes('from the page'), 'the lead hears the page');
+    for (const [h, m = 'POST'] of [[{}], [{ ...key, origin: 'http://evil.test' }], [{ ...key, host: 'evil.test' }], [{ ...key, host: 'evil.test' }, 'GET'], [{ ...key, 'sec-fetch-site': 'cross-site' }, 'GET']]) assert.strictEqual((await req(m, m === 'GET' ? '/rooms' : '/say/aa', h, m === 'GET' ? undefined : J)).code, 403);
+    assert.strictEqual((await req('GET', '/photo/aa/..%2f..%2froom.json', key)).code, 404); assert.strictEqual((await req('GET', '/', { 'sec-fetch-site': 'cross-site' })).code, 200);
+    const big = await req('POST', '/say/aa', key, Buffer.alloc(46e6, 97)); assert.strictEqual(big.code, 409); assert.match(big.s, /too large/);
   });
   await t.test('the page server comes back if it dies', async () => {
     const pid = server().pid; process.kill(pid); human('while it was down');
@@ -73,8 +82,21 @@ test('the room', async t => {
   });
   await t.test('after closing by itself it continues where the user continued', async () => {
     await good(run('h', ['open', 'aa', '--transcript', tr])); L.closeRoom(L.room('aa'), L.AUTO, 'test'); await wait(20); human('after the break');
-    await good(run('h', ['open', 'aa', '--transcript', tr])); await until(() => texts('aa').includes('after the break'), 'message after the break'); await good(run('h', ['close', 'aa']));
+    await good(run('h', ['open', 'aa', '--transcript', tr])); await until(() => texts('aa').includes('after the break'), 'message after the break');
+    const once = watcher('h', 'aa', '--once'); await until(() => L.present(L.room('aa')).includes('Lead'), 'listening'); L.addSay(L.room('aa'), { text: 'one more', via: 'page' }); await until(() => once.ended, 'ends after one message'); assert.ok(once.out.includes('one more') && once.out.includes('ask aa'), once.out);
+    await bad(run('h', ['delete', 'aa', '--yes']), /open/); await good(run('h', ['close', 'aa'])); assert.match(await good(run('h', ['delete', 'aa'])), /cannot be undone/); assert.ok(fs.existsSync(path.join(HOME, 'rooms/aa')));
+    await bad(run('a', ['delete', 'aa', '--yes']), /Only Lead/); await good(run('h', ['delete', 'aa', '--yes'])); await bad(run('h', ['open', 'aa']), /No such room/);
   });
+});
+test('roles that do not answer, and a room that is deleted', async () => {
+  await good(run('h', ['new', 'bb', '--role', 'Lead=h', '--role', 'Design=a', '--role', 'Calc=b'])); const f = path.join(HOME, 'rooms/bb/room.json'); L.writeJson(f, { ...L.readJson(f), digestMaxSec: 4, settleSec: 0 });
+  const t2 = path.join(HOME, 't2.jsonl'); fs.writeFileSync(t2, ''); await good(run('h', ['open', 'bb', '--transcript', t2])); const r = L.room('bb'), W = ['h', 'a', 'b'].map(x => watcher(x, 'bb')); await until(() => L.present(r).length === 3, 'all listening');
+  const long = 'z'.repeat(300) + ' end'; L.addSay(r, { text: 'one', via: 'chat' }); await good(run('h', ['ask', 'bb', '1', 'all'])); L.addReply(r, 'Design', 1, long, false);
+  await wait(800); assert.ok(!W[0].out.includes('Design: '), 'waits for Calc'); await until(() => W[0].out.includes('no answer yet from Calc'), 'the lead is told who is silent'); assert.ok(W[0].out.includes(long), 'the answer in full');
+  const again = await good(run('h', ['ask', 'bb', '1', 'Calc'])); assert.match(again, /has not answered: Calc[\s\S]*one\nTo answer: .*say bb --to 1/);
+  L.addSay(r, { text: 'two', via: 'chat' }); await good(run('h', ['ask', 'bb', '2', 'all'])); L.addReply(r, 'Design', 2, 'just in time', false); await good(run('h', ['close', 'bb'])); await until(() => W.every(w => w.ended), 'all stop'); assert.ok(W[0].out.includes('just in time'), 'an answer that waited is not lost');
+  await good(run('h', ['open', 'bb', '--transcript', t2])); L.addSay(r, { text: 'three', via: 'chat' }); await good(run('h', ['ask', 'bb', '1', 'Design'])); const w = watcher('a', 'bb'); await until(() => w.out.includes('three'), 'message 1 of the new meeting'); assert.ok(w.out.includes('read bb --all'));
+  await good(run('h', ['close', 'bb'])); await good(run('h', ['delete', 'bb', '--yes'])); await bad(run('h', ['new', 'bb', '--role', 'Lead=h', '--role', 'Design=a']), /was deleted/); assert.ok(!(await good(run('h', ['here', '--all']))).includes('bb |')); assert.ok(!fs.existsSync(r.log));
 });
 test('a half-written line does not swallow the next message', () => {
   L.writeJson(path.join(HOME, 'rooms/tt/room.json'), { name: 'T', open: 'review mode', close: 'start work', host: 'Lead', roles: [{ name: 'Lead', session: 't' }] }); const r = L.room('tt');

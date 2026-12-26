@@ -13,6 +13,16 @@ const MIME = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'im
 // Changes whenever the code changes, so an updated skill replaces a page server that is still running the old code.
 const CODE = crypto.createHash('sha1').update(['common.js', 'lib.js', 'server.js', 'page.html'].map(f => fs.readFileSync(path.join(__dirname, f))).join('\n')).digest('hex').slice(0, 12);
 
+// The page's address carries this key, so that other accounts on this computer cannot read the room.
+function key() {
+  const f = path.join(HOME, 'key'); mkdir(HOME);
+  try { fs.writeFileSync(f, crypto.randomBytes(12).toString('hex'), { flag: 'wx', mode: 0o600 }); } catch {} // already there
+  for (let i = 0; i < 50; i++) { // another process may be writing it right now
+    try { const k = fs.readFileSync(f, 'utf8').trim(); if (/^[0-9a-f]{24}$/.test(k)) return k; } catch {}
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  throw new Refused(`The page key is damaged. Delete ${f} and try again.`);
+}
 const settings = () => ({ port: 47610, ...readJson(path.join(HOME, 'config.json'), {}) });
 const validId = id => /^[a-z0-9][a-z0-9-]{0,29}$/.test(id || '');
 
@@ -21,7 +31,7 @@ function room(id) {
   const dir = path.join(ROOMS, id), cfg = readJson(path.join(dir, 'room.json'), null);
   if (!cfg) throw new Refused(`No such room: ${id}`);
   return {
-    maxReplies: 2, replyMax: 400, settleSec: 6, digestMaxSec: 20, idleCloseHours: 3, everyone: EVERYONE, ...cfg,
+    maxReplies: 2, replyMax: 400, settleSec: 2, digestMaxSec: 60, idleCloseHours: 3, everyone: EVERYONE, ...cfg,
     id, dir, log: path.join(dir, 'log.jsonl'), photos: path.join(dir, 'photos'), state: path.join(dir, 'state'),
   };
 }
@@ -114,7 +124,18 @@ function addSay(r, { text, photos = [], via, src }) {
   });
 }
 
-// One message, one answer: the first role to answer owns the message. Exceptions: the lead,
+// The lead calls the role a message belongs to. Only that role is woken.
+function addAsk(r, by, to, roles) {
+  return locked(r, () => {
+    const posts = readAll(r), cur = meeting(posts);
+    if (!cur.open) throw new Refused('The room is closed.');
+    for (const n of to) if (!cur.posts.some(p => p.kind === 'say' && p.n === n)) throw new Refused(`No message number ${n}.`);
+    return put(r, posts, { kind: 'ask', m: cur.m, by, to, roles });
+  });
+}
+const asked = (posts, n, role) => posts.some(p => p.kind === 'ask' && p.to.includes(n) && p.roles.includes(role));
+
+// One message, one answer: the first role to answer owns the message. Exceptions: the lead, a role the lead asked,
 // a role the user addressed ("Design, ...", "..., Design?" or "@Design"), and messages to everyone.
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), L_ = '(?<![\\p{L}\\p{N}])', R_ = '(?![\\p{L}\\p{N}])';
 // English words must end where they end. In other languages an ending may follow, so only the start counts.
@@ -132,8 +153,9 @@ function addressed(text, role, roles = [role]) {
     `(?<!\\b(?:the|this|that|a|your|my|our|its|new|old)\\s+)${L_}${names}\\s*:`, // "Then ask Design: is it ok?"
   ].some(p => text.split(/[.!?\n]+/).some(s => [...s.matchAll(new RegExp(p, 'giu'))].some(m => new RegExp(L_ + esc(role) + R_, 'iu').test(m[1]))));
 }
+const named = (r, say, role) => addressed(say.text, role, r.roles.map(o => o.name)), calls = (r, say, role) => toAll(say.text, r.everyone) || named(r, say, role);
 function ownerOf(r, posts, say, role) {
-  if (role === r.host || toAll(say.text, r.everyone) || addressed(say.text, role, r.roles.map(o => o.name))) return null;
+  if (role === r.host || asked(posts, say.n, role) || calls(r, say, role)) return null;
   const p = posts.find(x => x.kind === 'reply' && x.to === say.n && x.by !== r.host && !x.fix);
   return p && p.by !== role ? p.by : null;
 }
@@ -151,6 +173,8 @@ function addReply(r, role, to, text, fix) {
     if (!say) throw new Refused(`No message number ${to}.`);
     const owner = ownerOf(r, cur.posts, say, role);
     if (owner && !fix) throw new Refused(`${owner} already answered message ${to}. Post again with --fix only if that answer is factually wrong. Otherwise stop here.`);
+    const called = cur.posts.filter(p => p.kind === 'ask' && p.to.includes(to)).flatMap(p => p.roles);
+    if (!fix && role !== r.host && called.length && !called.includes(role) && !calls(r, say, role) && !cur.posts.some(p => p.kind === 'reply' && p.to === to && p.by === role)) throw new Refused(`Message ${to} is with ${[...new Set(called)].join(', ')}. Leave it to them.`);
     const used = cur.posts.filter(p => p.kind === 'reply' && p.by === role && p.to === to).length;
     if (used >= r.maxReplies) throw new Refused(`You already answered message ${to} ${used} times. No more answers.`);
     return { ...put(r, posts, { kind: 'reply', m: cur.m, by: role, to, text, ...(owner ? { fix: true } : {}) }), used: used + 1 };
@@ -218,4 +242,4 @@ const roleBySession = (r, sid) => { const x = sid && r.roles.find(o => o.session
 const beatFile = (r, role) => path.join(r.state, 'who-' + r.roles.findIndex(o => o.name === role) + '.json');
 const present = r => r.roles.filter(o => { const s = readJson(beatFile(r, o.name), null); return s && Date.now() - s.beat < 12000; }).map(o => o.name);
 
-module.exports = { HOME, ROOMS, APP, OWNER, AUTO, EXT, MIME, CODE, EVERYONE, Refused, mkdir, readJson, writeJson, settings, validId, room, listRooms, Reader, splitLines, readAll, meeting, openRoom, closeRoom, addSay, addReply, toAll, addressed, humanMessage, isPhrase, transcriptOf, findStart, roleBySession, beatFile, present };
+module.exports = { HOME, ROOMS, APP, OWNER, AUTO, EXT, MIME, CODE, EVERYONE, Refused, mkdir, readJson, writeJson, settings, validId, room, listRooms, Reader, splitLines, readAll, meeting, openRoom, closeRoom, addSay, addAsk, addReply, key, named, toAll, addressed, humanMessage, isPhrase, transcriptOf, findStart, roleBySession, beatFile, present };

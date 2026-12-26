@@ -93,6 +93,7 @@ let name, pos, opt, input = ''; // the command line and standard input
 
 // ---- The room -------------------------------------------------------------------
 const roomDir = id => path.join(HOME, 'rooms', id);
+const deleted = id => { try { return fs.readFileSync(path.join(roomDir(id), 'room.json'), 'utf8').trim() === 'null'; } catch { return false; } }; // what room.js delete leaves
 function readRoom(id) {
   const c = readJson(path.join(roomDir(id), 'room.json'), null);
   if (!c) return null;
@@ -162,7 +163,7 @@ function message(v) {
   const k = String(v).includes('/') ? String(v) : `${room.m}/${v}`; if (!room.says.some(p => `${p.m}/${p.n}` === k)) no(T.badMsg(v));
   return k;
 }
-function lost() { return list.room && !room ? [T.lostRoom(list.room)] : unlisted().map(p => T.gapMsg(p.m === room.m ? p.n : `${p.m}/${p.n}`, (p.text || '(picture)').replace(/\s+/g, ' ').slice(0, 60))); }
+function lost() { return list.room && !room ? (deleted(list.room) ? [] : [T.lostRoom(list.room)]) : unlisted().map(p => T.gapMsg(p.m === room.m ? p.n : `${p.m}/${p.n}`, (p.text || '(picture)').replace(/\s+/g, ' ').slice(0, 60))); }
 function unlisted() {
   if (!room) return [];
   const known = new Set([...list.items.flatMap(i => i.from), ...Object.keys(list.skipped)]);
@@ -182,7 +183,7 @@ const cmd = {
     // The new list takes over the latest meeting if it is still open, or closed less than 12 hours ago with messages that no list has.
     const old = r ? taken(r, !undone) : new Set(), fresh = r ? r.says.filter(p => p.m === r.m && !old.has(`${p.m}/${p.n}`)).length : 0;
     const recent = !!r && !r.open && fresh > 0 && Date.now() - Date.parse(r.at) < 12 * 3600e3, takes = !!r && (r.open || recent);
-    const gone = !list ? 0 : list.room && !room ? 1 : unlisted().filter(p => !(takes && room.id === r.id && p.m === r.m)).length;
+    const gone = !list ? 0 : list.room && !room ? (deleted(list.room) ? 0 : 1) : unlisted().filter(p => !(takes && room.id === r.id && p.m === r.m)).length;
     if ((undone || gone) && !opt.all) no(T.unfinished(undone, gone));
     if (list && (list.items.length || Object.keys(list.skipped).length)) { mkdir(path.join(dir, 'done')); fs.renameSync(file, path.join(dir, 'done', `${key}-${Date.now()}.json`)); }
     list = { title, at: new Date().toISOString(), room: r ? r.id : null, meeting: r ? (takes ? r.m : r.m + 1) : 0, items: [], skipped: takes ? Object.fromEntries([...old].map(k => [k, T.before])) : {} };

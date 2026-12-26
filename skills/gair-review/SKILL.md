@@ -16,7 +16,7 @@ The conversation the user talks to is the **lead**. Sessions that work for it ar
 Two tools do the bookkeeping. Quote the paths, they may contain spaces.
 
 - `node "${CLAUDE_SKILL_DIR}/scripts/list.js"`: the review list. Written `list.js` below.
-- `node "${CLAUDE_SKILL_DIR}/scripts/room.js"`: the room where roles hear the user directly. Written `room.js` below.
+- `node "${CLAUDE_SKILL_DIR}/scripts/room.js"`: the room where roles get the user's exact words and answer. Written `room.js` below.
 
 Text with quotes or apostrophes goes in through standard input: `list.js add --stdin <<'EOF'`.
 
@@ -41,9 +41,9 @@ Decide the size yourself and say it in one line. "Do it alone" means no roles.
 ## 2. Listen and write
 
 **Opening the room**
-1. `room.js open ROOM` prints the page address, the join message and the sessions to send it to.
-2. Stop roles that are in the middle of editing. Do not stop one that is still reading. Send the join message unchanged to all roles at once (`SendMessage`, `to` is the session id), and start your own Monitor with the printed command.
-3. Tell the user one line and the address: "Review mode. The team is listening too: http://localhost:..."
+1. `room.js open ROOM` prints the page address, the command for your own Monitor, and who covers what. Start the Monitor.
+2. Stop roles that are in the middle of editing. Do not stop one that is still reading. Do not send anything to the others: a role that is not needed should not wake up, because every wake-up reads its whole conversation again.
+3. Tell the user one line and the address: "Review mode. I call the team in where it matters: http://127.0.0.1:..."
 
 The tool copies the user's words and pictures from this conversation into the room as they are. Do not forward or rephrase them.
 
@@ -68,25 +68,29 @@ In the way: there is no side panel there. Suggest: move the hinge down.
 ```
 - Think it through with what you know: is there something to attach it to, does it hit anything, does it match the source? If the user is wrong about a fact, say so.
 - No value given: suggest one. Ask only what the user alone can decide, one question at a time, at the end.
-- In the room, **one role answers each message**: the one it belongs to. The tool turns the others away, except to correct a wrong answer (`--fix`) or when the user addressed them or everyone. Sum up their answers in a line or two. Post your own remarks with `room.js say ROOM --stdin`.
+- In the room, **call the one role a message belongs to**, in the same Bash command that writes the point down: `room.js ask ROOM 3 Design`. The role gets the user's exact words from the tool. Sum its answer up in a line when it arrives.
+  - Do not call anyone when there is nothing to judge: a typo, a color, a point that repeats, a question you can answer yourself.
+  - A point that touches two roles: the one most affected. "Everyone, ...": `ask ROOM 3 all`. A role the user names: that role.
+  - If `ask` prints a join message, send it unchanged to the session it names (`SendMessage`, `to` is the session id). That happens the first time, and again half an hour after the role started listening.
+  - Post your own remarks with `room.js say ROOM --stdin`.
 - On "list", run `list.js show` and show all of it.
 
 **While the room stays open**
 - Messages typed on the room's page arrive through the Monitor. "Start work", deleting, buying and sending need a yes in this conversation when they were typed there.
-- The Monitor ends after 30 minutes. Start it again with the same command.
-- After 3 hours without messages the room closes by itself. Review mode stays on. When the user speaks again, `open` it and send the join message again. Messages from the last 15 minutes come in by themselves.
+- The Monitor ends after 30 minutes. If the review is still moving, start it again. If nobody has spoken since, run `room.js watch ROOM --once` as a background Bash command instead: it has no time limit, costs nothing while it waits, and ends at the next answer or the next message typed on the page. Then start the Monitor again.
+- After 3 hours without messages the room closes by itself. Review mode stays on. When the user speaks again, `open` it. Messages from the last 15 minutes come in by themselves.
 
 ## 3. Create roles
 
 1. **How many**: only as many as the job needs, at most 4 including the lead. **One of them is always the reviewer.** Reuse a session that already has that role for this job.
 2. **Create** them all at once with `mcp__ccd_session__start_session`: `initiation: "user_asked"`, `context: "fresh"`, title "job, role". Roles that share the folder need `use_worktree: false`. If the app refuses because the user did not start this turn, wait for their next message.
-3. **First brief**: what the role covers, which files to read first, "Read only, change nothing. When done, write 'ready' and wait. If the join message arrives while you are reading, start the Monitor first", and that roles never create sessions.
-4. **Put them in the room** with what each one covers, so they can tell whose message it is: `room.js new ...`, or `room.js role ROOM --role "Design=local_...|shape and dimensions"`. Roles can only change while the room is closed.
+3. **First brief**: what the role covers, which files to read first, "Read only, change nothing. When done, write 'ready' and wait. If a join message arrives while you are reading, do what it says first", and that roles never create sessions.
+4. **Put them in the room** with what each one covers, so that you can tell whose message it is: `room.js new ...`, or `room.js role ROOM --role "Design=local_...|shape and dimensions"`. Roles can only change while the room is closed.
 5. Tell the user in one line whom you created.
 
 ## 4. Start work: split and fix
 
-1. Close the room (`room.js close ROOM`), then run `list.js audit list`. It names every message that is not on the list. Add or skip each one until it is clean.
+1. Close the room (`room.js close ROOM`) and look at the last answers (`room.js read ROOM`). Then run `list.js audit list`. It names every message that is not on the list. Add or skip each one until it is clean.
 2. Show the list. Ask the open decisions together, once, and start on everything else. "The handle first" sets the order. "Only the handle" leaves the rest on the list.
 3. Give every point an owner, a file and a measurable end:
    ```

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- **A message wakes only the role it belongs to.** Before, it woke every session in the room, and each of them read its whole conversation again to find out that it had nothing to say. The lead now calls the role with `room.js ask`. Roles no longer join at the start, no longer restart their Monitor every 30 minutes, and get a short version of what they missed when they are called.
+- The lead hears the answers to a message together, once everyone who was asked has answered. After a minute it is told who has not, and can ask that role again.
+- A role that was not called can no longer answer first.
+- `room.js watch ROOM --once` waits for the next message without a time limit, for long pauses.
+- The page needs the key in its address. Other accounts on the same computer can no longer open it. An address from 0.1 does not work any more: `room.js open` prints the new one.
+- New: `room.js delete ROOM`.
+- Fixed: a room that was still open when the computer was switched off closed at the first new message.
+
 ## 0.1.1
 
 Fixes from two reviews of 0.1.0 and of these changes, each by a fresh Claude agent.
