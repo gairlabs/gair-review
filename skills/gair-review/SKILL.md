@@ -42,7 +42,7 @@ Decide the size yourself and say it in one line. "Do it alone" means no roles.
 
 **Opening the room**
 1. `room.js open ROOM` prints the page address, the join message and the sessions to send it to.
-2. Stop roles that are in the middle of editing. Do not stop one that is still reading. Send the join message unchanged to all roles at once, and start your own Monitor with the printed command.
+2. Stop roles that are in the middle of editing. Do not stop one that is still reading. Send the join message unchanged to all roles at once (`SendMessage`, `to` is the session id), and start your own Monitor with the printed command.
 3. Tell the user one line and the address: "Review mode. The team is listening too: http://localhost:..."
 
 The tool copies the user's words and pictures from this conversation into the room as they are. Do not forward or rephrase them.
@@ -51,17 +51,20 @@ The tool copies the user's words and pictures from this conversation into the ro
 
 **Every message becomes a point or is skipped.** Write it down at once:
 ```
-list.js add "Two handles on the door, one at each end" --from 3 --note "No side panel there. Suggest: move the overlap strip up"
+list.js add "Two handles on the door, one at each end" --from 3 --note "No side panel there. Suggest: move the hinge down"
 list.js skip 4 "question"
 ```
-- `--from` is the message number in the room. Leave it out when there is no room. Skip questions and small talk, so that the final check can prove nothing was lost.
-- The same spot mentioned again: `edit` the point. Taken back: `drop N "why"`. The numbers the user mentions are list numbers, not room numbers.
+- `--from` is the message number in the room. `list.js audit list` shows the messages that are not on the list yet with their numbers, and `add` and `skip` show what is left. Without a room, leave `--from` and `skip` out.
+- Skip questions and small talk, so that the final check can prove nothing was lost.
+- The same spot mentioned again: `list.js edit 3 "Handles 140 wide, not 120" --from 6`. If that point was already in work, it starts over.
+- Taken back: `list.js drop 3 "user took it back" --from 7`.
+- The numbers the user mentions are list numbers, not room numbers.
 
 **Answering**
 - Reply with the number and what you wrote, in one line. Add a second line only when something is in the way or needs a decision:
 ```
 3. Two handles on the door, one at each end. Noted.
-In the way: there is no side panel there. Suggest: move the overlap strip up.
+In the way: there is no side panel there. Suggest: move the hinge down.
 ```
 - Think it through with what you know: is there something to attach it to, does it hit anything, does it match the source? If the user is wrong about a fact, say so.
 - No value given: suggest one. Ask only what the user alone can decide, one question at a time, at the end.
@@ -89,20 +92,20 @@ In the way: there is no side panel there. Suggest: move the overlap strip up.
    ```
    list.js plan 3,5 --role Design --file door.md --done "2 handles, 120 mm wide, measured"
    ```
-   **One file has one owner.** The tool refuses a second one. Work that needs an earlier result waits for it.
+   **One file has one owner.** The tool refuses a second one. Several files: `--file "door.md, parts.md"`. Work that needs an earlier result waits for it.
 4. Send each role one brief: **"Mode: work. You may edit now"**, its numbers with the user's own words, the files, the end condition, what not to touch, and how to report (file, measured values, what was not done, 10 lines at most). No deleting, buying or sending.
 5. Three points or fewer, or everything in one file: do not split. The lead or one role does it all, and is entered as the owner.
 
 ## 5. Check and report
 
 1. Do not take a role's report at its word. Open the file, look at the value, then record it: `list.js fixed 3 --result "120.0 mm, 2 pcs"`.
-2. **Whoever fixed it does not check it.** Give the reviewer the user's own words by number and the file paths, not your opinion that it is done. Without a reviewer session, use a fresh agent.
+2. **Whoever fixed it does not check it.** Give the reviewer the user's own words by number and the file paths, not your opinion that it is done. Without a reviewer session, use a fresh agent (`--by "fresh agent"`).
    ```
    list.js check 3 --by Reviewer --pass "measured both handles"
    list.js check 5 --by Reviewer --fail "gap is 0.4, should be 1.0"
    ```
 3. A failed point goes back to its owner, then the fix and its surroundings are checked once more. After two failed checks the tool marks it "not solved" and it is reported that way.
-4. A small fix the lead made alone may go without a reviewer: `check 3 --none "one-word change"`. It is then reported as not reviewed. Anything with money in it, or that leaves the house, is always reviewed.
+4. A small fix the lead made alone may go without a reviewer: `check 3 --none "one-word change"`. It is then reported as not reviewed. Anything with money in it, or that is sent to anyone outside, is always reviewed.
 5. Run `list.js audit`. Report only when it says "Ready to report". Conclusion first, then `list.js show`: what was done, what was not and why, what the reviewer caught, what was not checked.
 
 ## Making a room, changing it, fixing it

@@ -35,7 +35,7 @@ A skill is only text, and a model can forget text. So the rules that matter are 
    file: lamp.md
    done when: 2 handles, 120 mm, read from the file
    result: 2 handles, 120 mm
-   check: Reviewer: read both values
+   check: Reviewer, passed: read both values
 2. [not reviewed] Fix the typo in the title
    ...
 passed 1, not solved 0, not reviewed 1, dropped 0, in progress 0
@@ -50,21 +50,21 @@ claude plugin install gair-review@gairlabs
 
 Or copy `skills/gair-review` into `~/.claude/skills/`.
 
-You need Node.js 20 or newer. There is nothing else to install.
+You need Node.js 20 or newer, and on Windows also [Git for Windows](https://git-scm.com/downloads/win), because the commands run in Bash. There is nothing else to install.
 
 **The room and the extra sessions need the Claude desktop app (Code tab).** In the terminal you still get review mode and the list, in one conversation.
 
 ## Good to know
 
 - **It costs more tokens.** Every session in the room reads every message you send. Say "do it alone" to skip the team.
-- **The tools send nothing anywhere.** They make no network requests. Your messages go to Claude as they do in any session, once per session in the room. The room's page listens on `127.0.0.1` only. Messages and pictures are saved in `~/.gair-review` until you delete them.
-- **It reads the transcript of the conversation that leads the review**, to copy your words into the room exactly as you typed them. It copies only what you typed while the room was open, plus up to 15 minutes before if you had already said "review mode".
+- **The tools send nothing anywhere.** They make no requests to other computers. Your messages go to Claude as they do in any session, once per session in the room. The room's page listens on `127.0.0.1` only, so other computers cannot open it, but other people signed in on the same computer could. Messages and pictures are saved in `~/.gair-review` until you delete them.
+- **It reads the transcript of the conversation that leads the review**, to copy your words into the room exactly as you typed them. It copies only what you typed while the room was open, plus what you typed in the 15 minutes before that, starting at "review mode" or `/gair-review`, or, if the room had closed by itself, at your next message.
 - **It depends on undocumented details of the desktop app**: the transcript format and two environment variables. An app update can break the room. If messages stop appearing, you can type on the room's page instead.
-- Tested on Windows 11. macOS and Linux have not been tried by hand.
+- Used by hand on Windows 11 only. The automated tests also run on macOS and Linux.
 
 ## Other languages
 
-Claude answers in your language anyway. To use your own phrases, create the room with `--open "검토모드" --close "작업시작"`. The list can also print Korean: put `{"lang": "ko"}` in `~/.gair-review/config.json`.
+Claude answers in your language anyway. To use your own phrases, create the room with `--open "검토모드" --close "작업시작" --everyone "모두,다들"`. The list can also print Korean: put `{"lang": "ko"}` in `~/.gair-review/config.json`.
 
 ## Development
 
@@ -72,7 +72,7 @@ Claude answers in your language anyway. To use your own phrases, create the room
 npm test
 ```
 
-The tests use temporary folders and never touch your rooms. The code has no dependencies: `scripts/list.js` is the list, `scripts/room.js` the room's commands, `scripts/server.js` the page and the listener, and `scripts/lib.js` what they share.
+The tests use temporary folders and never touch your rooms. The code has no dependencies: `scripts/list.js` is the list, `scripts/room.js` the room's commands, `scripts/server.js` the page and the listener, and `scripts/lib.js` and `scripts/common.js` what they share.
 
 ## License
 

@@ -75,18 +75,21 @@ function tick() {
 const CSP = "default-src 'none'; connect-src 'self'; img-src 'self' data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 function body(req, max) {
   return new Promise((ok, no) => {
-    const a = []; let n = 0;
-    req.on('data', d => { n += d.length; if (n > max) { no(new L.Refused('The pictures are too large. Keep them under 30 MB.')); req.destroy(); } else a.push(d); })
-      .on('end', () => ok(Buffer.concat(a))).on('error', no);
+    let a = [], n = 0;
+    // Read a request that is too large to the end, so that the page gets the answer instead of a broken connection.
+    req.on('data', d => { n += d.length; if (n <= max) a.push(d); else { a = []; if (n > 8 * max) req.destroy(); } })
+      .on('end', () => n > max ? no(new L.Refused('The pictures are too large. Keep them under 30 MB together.')) : ok(Buffer.concat(a))).on('error', no);
   });
 }
 function allowed(req) {
   const hosts = [`localhost:${port}`, `127.0.0.1:${port}`], { host, origin } = req.headers;
+  // Another website may link to the page, but not load anything else from it.
+  if (req.headers['sec-fetch-site'] === 'cross-site' && req.url.split('?')[0] !== '/') return false;
   return hosts.includes(host) && (!origin || origin === 'http://' + host);
 }
 const server = http.createServer(async (req, res) => {
   const reply = (code, v, type = 'application/json; charset=utf-8', h = {}) => {
-    res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...h });
+    res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin', ...h });
     res.end(typeof v === 'string' || Buffer.isBuffer(v) ? v : JSON.stringify(v));
   };
   try {

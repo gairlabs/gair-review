@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 // Review room command line. Run without arguments for help.
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
-const L = require('./lib.js');
+const L = require('./lib.js'), { parse } = require('./common.js');
 const SELF = `node "${path.join(__dirname, 'room.js').replace(/\\/g, '/')}"`;
 
-const FLAGS = new Set(['all', 'fix', 'leave', 'stdin']), opt = {}, pos = [];
-for (let a = process.argv.slice(2), i = 0; i < a.length; i++) {
-  if (!a[i].startsWith('--')) { pos.push(a[i]); continue; }
-  const k = a[i].slice(2);
-  (opt[k] = opt[k] || []).push(FLAGS.has(k) || a[i + 1] === undefined ? true : a[++i]);
-}
+const SPEC = {
+  here: 'all! project', new: 'name role+ open close everyone project', role: 'role+ remove+', open: 'transcript', close: 'leave!',
+  watch: '', say: 'to fix! stdin!', read: 'all!', relay: 'file photo+ stdin!',
+};
+let args; try { args = parse(process.argv.slice(2), SPEC); } catch (e) { console.log('Refused: ' + e.message); process.exit(1); }
+const { opt, pos } = args;
 const one = k => opt[k] && opt[k][0];
+function words() { // the text on the command line or on standard input, never both
+  const line = pos.slice(1).join(' ');
+  if (opt.stdin && line) throw new L.Refused('Text came in twice: on the command line and with --stdin. Use one.');
+  return opt.stdin ? fs.readFileSync(0, 'utf8') : line;
+}
 const sid = process.env.CLAUDE_CODE_HOST_SESSION_ID || ''; // set by the Claude desktop app: local_...
 const wait = ms => new Promise(d => setTimeout(d, ms));
 
@@ -38,7 +43,7 @@ const serverInfo = () => { const s = L.readJson(path.join(L.HOME, 'server.json')
 function startServer() { spawn(process.execPath, [path.join(__dirname, 'server.js')], { detached: true, stdio: 'ignore', windowsHide: true, cwd: L.HOME, env: process.env }).unref(); }
 async function ensureServer() {
   let s = serverInfo(); if (s) return s;
-  fs.mkdirSync(L.HOME, { recursive: true });
+  L.mkdir(L.HOME);
   startServer();
   for (let i = 0; i < 100; i++) { await wait(100); if ((s = serverInfo())) return s; }
   return null;
@@ -78,10 +83,10 @@ const cmd = {
     const roles = (opt.role || []).map(parseRole);
     if (roles.length < 2) throw new L.Refused('Give at least two --role "Name=session id|what it covers". The first one is the lead: --role "Lead=me".');
     checkRoles(roles);
-    L.writeJson(file, { name: one('name') || id, project: one('project') || process.cwd(), open: one('open') || 'review mode', close: one('close') || 'start work', host: roles[0].name, roles });
+    L.writeJson(file, { name: one('name') || id, project: one('project') || process.cwd(), open: one('open') || 'review mode', close: one('close') || 'start work', host: roles[0].name, ...(one('everyone') ? { everyone: one('everyone').split(',').map(x => x.trim()).filter(Boolean) } : {}), roles });
     console.log(`Room created: ${file}`);
   },
-  // Add a role, or change a role's session or what it covers
+  // Add a role, change a role's session or what it covers, or remove a role
   async role(id) {
     const r = L.room(id); hostOnly(r, 'change roles');
     if (L.meeting(L.readAll(r)).open) throw new L.Refused('The room is open. Close it first.');
@@ -90,6 +95,11 @@ const cmd = {
       const old = c.roles.find(o => o.name === n.name);
       if (old) Object.assign(old, n.session ? n : { ...n, session: old.session }); else c.roles.push(n);
     }
+    for (const n of opt.remove || []) {
+      if (n === r.host) throw new L.Refused('The lead cannot be removed.');
+      if (!c.roles.some(o => o.name === n)) throw new L.Refused(`No role called ${n}.`);
+      c.roles = c.roles.filter(o => o.name !== n);
+    }
     checkRoles(c.roles);
     L.writeJson(file, c);
     console.log(c.roles.map(o => `${o.name} | ${o.session} | ${o.job || '(covers: not set)'}`).join('\n'));
@@ -97,18 +107,21 @@ const cmd = {
   async here() {
     const cwd = path.resolve(one('project') || process.cwd()).toLowerCase();
     const list = L.listRooms().filter(r => opt.all || L.roleBySession(r, sid) || (r.project && path.resolve(r.project).toLowerCase() === cwd));
-    if (!list.length) return console.log(opt.all ? 'There are no rooms.' : 'No room for this project.');
+    if (!list.length) console.log(opt.all ? 'There are no rooms.' : 'No room for this project.');
     for (const r of list) console.log(`${r.id} | ${r.name} | opens with "${r.open}" | closes with "${r.close}" | this conversation's role: ${L.roleBySession(r, sid) || 'none'} | ${L.meeting(L.readAll(r)).open ? 'open' : 'closed'}`);
+    console.log(`This conversation's session id: ${sid || 'none (rooms need the Claude desktop app)'}`);
   },
   async open(id) {
     const r = L.room(id), role = hostOnly(r, 'open the room');
     const closed = L.readAll(r).filter(p => p.kind === 'close').pop(), { post, already } = L.openRoom(r, role);
     const file = one('transcript') || L.transcriptOf(process.env.CLAUDE_CODE_SESSION_ID);
     const bindFile = path.join(r.state, 'bind.json'), old = L.readJson(bindFile, null);
-    if (!(already && old && old.m === post.m && old.file === file)) L.writeJson(bindFile, { m: post.m, file, offset: file ? L.findStart(file, r, closed) : 0 });
+    let start = null;
+    if (!(already && old && old.m === post.m && old.file === file)) { start = file ? L.findStart(file, r, closed) : { offset: 0 }; L.writeJson(bindFile, { m: post.m, file, offset: start.offset }); }
     const s = await ensureServer();
     console.log(`[${r.name}] ${already ? 'Already open.' : 'Open.'}`);
     console.log(s ? `Page: http://localhost:${s.port}/#${r.id}` : 'WARNING: the page server did not start, so the user\'s messages are not copied either. See "Troubleshooting" in references/room.md.');
+    if (file && start) console.log(start.earlier ? `Includes ${start.earlier} message(s) the user typed before the room opened.` : 'Nothing typed before this moment is in the room. If the user already made remarks, add them to the list by hand.');
     if (!file) console.log("WARNING: this conversation's transcript was not found, so messages are not copied automatically. The user can type on the page, or use the relay command.");
     console.log(`\nStep 1. Send the join message below, unchanged, to all of these sessions at once:\n${r.roles.filter(o => o.name !== role).map(o => `- ${o.name}: ${o.session}`).join('\n')}\n--- join message ---\n${joinText(r)}\n--- end ---`);
     console.log(`\nStep 2. Start your own Monitor. command: ${SELF} watch ${r.id} / timeout_ms: 1800000 / description: ${r.name}`);
@@ -120,13 +133,13 @@ const cmd = {
   },
   async say(id) {
     const r = L.room(id), role = myRole(r), to = one('to') === undefined ? null : Number(one('to'));
-    const p = L.addReply(r, role, to, opt.stdin ? fs.readFileSync(0, 'utf8') : pos.slice(2).join(' '), !!opt.fix);
+    const p = L.addReply(r, role, to, words(), !!opt.fix);
     console.log(`Posted: message ${p.to}, ${role} ${p.used}/${r.maxReplies}`);
   },
   // Only for when messages are not copied automatically. The page marks them "copied by the lead".
   async relay(id) {
     const r = L.room(id); hostOnly(r, 'copy the user\'s messages');
-    const text = one('file') ? fs.readFileSync(one('file'), 'utf8').replace(/^\uFEFF/, '') : opt.stdin ? fs.readFileSync(0, 'utf8') : pos.slice(2).join(' ');
+    const text = one('file') ? fs.readFileSync(one('file'), 'utf8').replace(/^\uFEFF/, '') : words();
     const photos = (opt.photo || []).map(f => { const e = path.extname(f).slice(1).toLowerCase().replace('jpeg', 'jpg'); return { type: L.MIME[e] || e, data: fs.readFileSync(f) }; });
     console.log(`Copied: message ${L.addSay(r, { text: String(text || '').replace(/\s+$/, ''), photos, via: 'relay' }).n}`);
   },
@@ -199,8 +212,9 @@ const cmd = {
 };
 const HELP = `Review room
   here [--all]                                   rooms of this project / all rooms
-  new ROOM --name "Name" --role "Lead=me" --role "Design=SESSION|what it covers" [--open "review mode"] [--close "start work"] [--project DIR]
+  new ROOM --name "Name" --role "Lead=me" --role "Design=SESSION|what it covers" [--open "review mode"] [--close "start work"] [--everyone "everyone,all of you"] [--project DIR]
   role ROOM --role "Design=SESSION|what it covers"   add or change a role (lead only, room closed)
+  role ROOM --remove Design                      remove a role
   open ROOM / close ROOM [--leave]               lead only
   watch ROOM                                     listen (run it with the Monitor tool)
   say ROOM --to N [--fix] --stdin                post an answer (--fix: correct another role's wrong answer)
@@ -208,8 +222,8 @@ const HELP = `Review room
   relay ROOM --file FILE [--photo PICTURE]       copy the user's message by hand (fallback)
 Data: ${L.HOME}`;
 (async () => {
-  const f = Object.prototype.hasOwnProperty.call(cmd, pos[0] || '') && cmd[pos[0]];
+  const f = args.name && cmd[args.name];
   if (!f) return console.log(HELP);
-  try { await f(...pos.slice(1)); }
+  try { await f(...pos); }
   catch (e) { console.log((e instanceof L.Refused ? 'Refused: ' : 'Failed: ') + e.message); process.exitCode = 1; }
 })();

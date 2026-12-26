@@ -1,6 +1,6 @@
 {
   "name": "gair-review",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Tests for the gair-review skill. The skill itself has no dependencies.",
   "license": "MIT",
